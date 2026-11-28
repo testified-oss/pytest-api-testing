@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from requests import Response
 
-from api.clients.base_client import BaseAPIClient, JsonType
+from api.clients.base_client import BaseAPIClient, JsonType, ParamsType
 
 
 class PostsClient(BaseAPIClient):
@@ -17,7 +17,7 @@ class PostsClient(BaseAPIClient):
     circuit-breaker behaviour apply without changing the base fixture.
     """
 
-    def list_posts(self, params: Optional[Any] = None, **kwargs: Any) -> Response:
+    def list_posts(self, params: ParamsType = None, **kwargs: Any) -> Response:
         """List posts (``GET /posts``)."""
         return self.get("/posts", params=params, **kwargs)
 

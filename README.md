@@ -178,7 +178,7 @@ Both configuration files follow the same structure:
 | `circuit_breaker_enabled` | `False` | In-process breaker (process-local; not shared across xdist workers) |
 | `failure_threshold` / `recovery_timeout` | `5` / `30.0` | Trip and half-open timing when the breaker is enabled |
 
-When the breaker is open, requests raise `CircuitOpenError`.
+When the breaker is open (or half-open with a probe already in flight), requests raise `CircuitOpenError`. Half-open allows a single probe; breaker state updates are lock-serialized. Returned `408`/`429`/`5xx` count as failures; urllib3 ignores `Retry-After` so tests are not stalled. The breaker sees the **post-retry** outcome only—prefer enabling retry *or* the breaker when precise failure counting matters.
 
 ### Adapter example
 

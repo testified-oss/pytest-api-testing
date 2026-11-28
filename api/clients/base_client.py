@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any, Iterable, Mapping, MutableMapping, Optional, Sequence, Tuple, Union
 
@@ -26,6 +27,8 @@ DEFAULT_RETRY_METHODS: Tuple[str, ...] = (
     "OPTIONS",
     "TRACE",
 )
+# Statuses that trip/keep the breaker open when returned after retries settle.
+BREAKER_FAILURE_STATUSES: frozenset[int] = frozenset({408, 429})
 
 
 class CircuitOpenError(RuntimeError):
@@ -40,6 +43,7 @@ class CircuitBreaker:
     Simple in-process circuit breaker (closed → open → half-open).
 
     State is process-local and is not shared across pytest-xdist workers.
+    Mutations are serialized with a lock; half-open allows a single probe.
     """
 
     STATE_CLOSED = "closed"
@@ -59,12 +63,22 @@ class CircuitBreaker:
         self.failure_count = 0
         self.state = self.STATE_CLOSED
         self._opened_at: Optional[float] = None
+        self._lock = threading.Lock()
 
     def before_request(self) -> None:
         if not self.enabled:
             return
 
-        if self.state == self.STATE_OPEN:
+        with self._lock:
+            if self.state == self.STATE_CLOSED:
+                return
+
+            if self.state == self.STATE_HALF_OPEN:
+                raise CircuitOpenError(
+                    "Circuit breaker is half-open; probe already in flight"
+                )
+
+            # STATE_OPEN
             if self._opened_at is None:
                 raise CircuitOpenError()
             elapsed = time.monotonic() - self._opened_at
@@ -73,25 +87,28 @@ class CircuitBreaker:
                     f"Circuit breaker is open; retry after "
                     f"{self.recovery_timeout - elapsed:.1f}s"
                 )
+            # This caller becomes the single half-open probe.
             self.state = self.STATE_HALF_OPEN
 
     def record_success(self) -> None:
         if not self.enabled:
             return
-        self.failure_count = 0
-        self.state = self.STATE_CLOSED
-        self._opened_at = None
+        with self._lock:
+            self.failure_count = 0
+            self.state = self.STATE_CLOSED
+            self._opened_at = None
 
     def record_failure(self) -> None:
         if not self.enabled:
             return
-        self.failure_count += 1
-        if (
-            self.state == self.STATE_HALF_OPEN
-            or self.failure_count >= self.failure_threshold
-        ):
-            self.state = self.STATE_OPEN
-            self._opened_at = time.monotonic()
+        with self._lock:
+            self.failure_count += 1
+            if (
+                self.state == self.STATE_HALF_OPEN
+                or self.failure_count >= self.failure_threshold
+            ):
+                self.state = self.STATE_OPEN
+                self._opened_at = time.monotonic()
 
 
 class BaseAPIClient:
@@ -102,6 +119,12 @@ class BaseAPIClient:
     connection pooling, and an in-process circuit breaker. Public verb methods
     keep the same signatures for backward compatibility; ``self.session``
     remains public so fixtures can set headers.
+
+    Note:
+        The circuit breaker observes the **post-retry** outcome of
+        ``session.request``. Intermediate failures consumed by urllib3 retries
+        are not counted individually; prefer enabling retry *or* the breaker
+        when precise failure counting matters.
     """
 
     def __init__(
@@ -168,6 +191,8 @@ class BaseAPIClient:
             status_forcelist=self.retry_statuses,
             allowed_methods=frozenset(self.retry_methods),
             raise_on_status=False,
+            # Avoid long test-thread stalls on Retry-After (esp. 429).
+            respect_retry_after_header=False,
         )
 
     def _mount_adapters(self) -> None:
@@ -178,6 +203,10 @@ class BaseAPIClient:
         )
         self.session.mount("http://", adapter)
         self.session.mount("https://", adapter)
+
+    @staticmethod
+    def _is_breaker_failure_status(status_code: int) -> bool:
+        return status_code >= 500 or status_code in BREAKER_FAILURE_STATUSES
 
     def _request(
         self,
@@ -190,7 +219,12 @@ class BaseAPIClient:
         headers: HeadersType = None,
         **kwargs: Any,
     ) -> Response:
-        """Send an HTTP request through retry, pooling, and circuit breaker."""
+        """
+        Send an HTTP request through retry, pooling, and circuit breaker.
+
+        Breaker accounting uses the final response (or raised
+        ``RequestException``) after urllib3 retries have finished.
+        """
         kwargs.setdefault("timeout", self.timeout)
         url = f"{self.base_url}{endpoint}"
 
@@ -209,7 +243,7 @@ class BaseAPIClient:
             self._circuit_breaker.record_failure()
             raise
 
-        if response.status_code >= 500:
+        if self._is_breaker_failure_status(response.status_code):
             self._circuit_breaker.record_failure()
         else:
             self._circuit_breaker.record_success()

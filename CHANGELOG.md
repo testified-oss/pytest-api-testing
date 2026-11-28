@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Route all HTTP verbs through a private `_request` path so retry / breaker / pooling apply once (public signatures unchanged)
+- Circuit breaker: lock-serialize state, single-flight half-open probe, treat `408`/`429` as failures; disable urllib3 `Retry-After` waits; document post-retry accounting
 
 ## [0.0.1] - 2026-10-10
 

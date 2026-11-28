@@ -1,6 +1,7 @@
 """API client adapters."""
 
 from api.clients.base_client import (
+    BREAKER_FAILURE_STATUSES,
     BaseAPIClient,
     CircuitBreaker,
     CircuitOpenError,
@@ -10,6 +11,7 @@ from api.clients.base_client import (
 from api.clients.posts_client import PostsClient
 
 __all__ = [
+    "BREAKER_FAILURE_STATUSES",
     "BaseAPIClient",
     "CircuitBreaker",
     "CircuitOpenError",
