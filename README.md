@@ -10,7 +10,9 @@ A comprehensive framework for testing RESTful APIs using pytest and the requests
 - Comprehensive validation of API responses
 - Multi-environment support
 - HTML and Allure test reports
-- CI/CD integration 
+- CI/CD integration
+- Deep `BaseAPIClient` with optional retry, circuit breaker, and connection pooling
+- API-specific adapters (e.g. `PostsClient`) on top of the shared client 
 
 ## Installation
 
@@ -43,7 +45,8 @@ pytest-api-testing/
 ├── api/                    # API client layer
 │   ├── clients/            # API-specific clients
 │   │   ├── __init__.py
-│   │   └── base_client.py  # Base API client
+│   │   ├── base_client.py  # Base API client (retry, breaker, pooling)
+│   │   └── posts_client.py # Example posts adapter
 │   └── __init__.py
 ├── config/                 # Configuration files
 │   ├── dev.json            # Development environment config
@@ -159,6 +162,33 @@ Both configuration files follow the same structure:
     "user_id": 1
   }
 }
+```
+
+## API Client Layer
+
+`BaseAPIClient` keeps the same public verbs (`get` / `post` / `put` / `patch` / `delete`) and public `session` used by fixtures. Optional constructor kwargs deepen behaviour without breaking existing tests:
+
+| Kwarg | Default | Purpose |
+|-------|---------|---------|
+| `max_retries` | `0` | urllib3 retries with exponential backoff (off by default) |
+| `backoff_factor` | `0.5` | Backoff multiplier between retries |
+| `retry_statuses` | `429, 500, 502, 503, 504` | Status codes that trigger retry |
+| `retry_methods` | idempotent verbs | Methods allowed to retry; **POST is opt-in** |
+| `pool_connections` / `pool_maxsize` | requests default (`10`) | Connection pool sizing via `HTTPAdapter` |
+| `circuit_breaker_enabled` | `False` | In-process breaker (process-local; not shared across xdist workers) |
+| `failure_threshold` / `recovery_timeout` | `5` / `30.0` | Trip and half-open timing when the breaker is enabled |
+
+When the breaker is open, requests raise `CircuitOpenError`.
+
+### Adapter example
+
+Subclass `BaseAPIClient` for API-specific helpers. The shared `api_client` fixture is unchanged:
+
+```python
+from api.clients import PostsClient
+
+posts = PostsClient(base_url="https://jsonplaceholder.typicode.com", max_retries=2)
+response = posts.list_posts()
 ```
 
 ## Adding New Tests
