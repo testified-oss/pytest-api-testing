@@ -5,6 +5,18 @@ All notable changes to the Pytest API Testing Framework will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Deepen `BaseAPIClient` with optional urllib3 retry (exponential backoff), connection pooling via `HTTPAdapter`, and an in-process circuit breaker (`CircuitOpenError`)
+- Type hints on `BaseAPIClient` public methods
+- `PostsClient` adapter example for API-specific extensions
+- README section documenting new optional kwargs and conservative defaults (`max_retries=0`, circuit breaker off)
+
+### Changed
+- Route all HTTP verbs through a private `_request` path so retry / breaker / pooling apply once (public signatures unchanged)
+- Circuit breaker: lock-serialize state, single-flight half-open probe, treat `408`/`429` as failures; disable urllib3 `Retry-After` waits; document post-retry accounting
+
 ## [0.0.1] - 2026-10-10
 
 ### Added
