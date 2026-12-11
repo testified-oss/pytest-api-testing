@@ -13,7 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PostsClient` adapter example for API-specific extensions
 - README section documenting new optional kwargs and conservative defaults (`max_retries=0`, circuit breaker off)
 
+### Added (circuit breaker shared across pytest-xdist workers, #33)
+- `BreakerStore` abstraction with `InMemoryBreakerStore` (default) and `FileBreakerStore` (JSON state guarded by an exclusive file lock, written atomically)
+- `circuit_breaker_shared` kwarg on `BaseAPIClient`; `None` (default) enables the shared store only inside pytest-xdist workers
+
 ### Changed
+- Breaker state lives in a store and is updated in one transaction per transition, so the failure threshold and single half-open probe are global under xdist
+- A half-open probe that never reports back stops blocking after one `recovery_timeout`
 - Route all HTTP verbs through a private `_request` path so retry / breaker / pooling apply once (public signatures unchanged)
 - Circuit breaker: lock-serialize state, single-flight half-open probe, treat `408`/`429` as failures; disable urllib3 `Retry-After` waits; document post-retry accounting
 

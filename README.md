@@ -175,10 +175,11 @@ Both configuration files follow the same structure:
 | `retry_statuses` | `429, 500, 502, 503, 504` | Status codes that trigger retry |
 | `retry_methods` | idempotent verbs | Methods allowed to retry; **POST is opt-in** |
 | `pool_connections` / `pool_maxsize` | requests default (`10`) | Connection pool sizing via `HTTPAdapter` |
-| `circuit_breaker_enabled` | `False` | In-process breaker (process-local; not shared across xdist workers) |
+| `circuit_breaker_enabled` | `False` | Enable the circuit breaker |
 | `failure_threshold` / `recovery_timeout` | `5` / `30.0` | Trip and half-open timing when the breaker is enabled |
+| `circuit_breaker_shared` | `None` | `None` shares breaker state across pytest-xdist workers (file-backed) only when running under xdist; `True` / `False` force it on or off |
 
-When the breaker is open (or half-open with a probe already in flight), requests raise `CircuitOpenError`. Half-open allows a single probe; breaker state updates are lock-serialized. Returned `408`/`429`/`5xx` count as failures; urllib3 ignores `Retry-After` so tests are not stalled. The breaker sees the **post-retry** outcome only—prefer enabling retry *or* the breaker when precise failure counting matters.
+When the breaker is open (or half-open with a probe already in flight), requests raise `CircuitOpenError`. Half-open allows a single probe; breaker state updates are serialized (a `threading.Lock` in-process, or an exclusive file lock when shared across xdist workers). A probe that never reports back stops blocking after one `recovery_timeout`. Returned `408`/`429`/`5xx` count as failures; urllib3 ignores `Retry-After` so tests are not stalled. The breaker sees the **post-retry** outcome only—prefer enabling retry *or* the breaker when precise failure counting matters.
 
 ### Adapter example
 
